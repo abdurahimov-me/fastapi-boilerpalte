@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi_pagination import add_pagination
 from fastapi_pagination.utils import disable_installed_extensions_check
+from redis.asyncio import Redis
 from starlette.staticfiles import StaticFiles
 
 from api.routers import __routes__ as api_routes, __ws_routes__ as ws_routes
@@ -33,9 +34,13 @@ class Server:
     @staticmethod
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        await on_startup()
-        yield
-        await on_shutdown()
+        async with Redis.from_url(APP_SETTINGS.REDIS_URL) as redis:
+            app.state.redis = redis
+            await on_startup()
+            try:
+                yield
+            finally:
+                await on_shutdown()
 
     @staticmethod
     def __register_routes(app):

@@ -38,6 +38,7 @@ class APPSettings(EnvReader):
     TIME_ZONE: str = 'Asia/Tashkent'
     SERVER_HOST: str = 'localhost'
     DEBUG: bool = True
+    REDIS_URL: str = "redis://localhost:6379/0"
 
 
 class DBSettings(EnvReader):

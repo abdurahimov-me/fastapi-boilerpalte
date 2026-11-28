@@ -1,17 +1,54 @@
+x-backend: &backend
+  image: ${CONTAINER_PREFIX:-gis_b_census_analysis}_app:local
+  restart: unless-stopped
+  env_file:
+    - .env
+  networks:
+    - database
+    - local
+  environment:
+    DB_HOST: ${CONTAINER_PREFIX:-gis_b_census_analysis}_pgbouncer
+    DB_PORT: 6432
+    REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+
 services:
+
+  census-postgres:
+    image: postgres:16
+    container_name: ${CONTAINER_PREFIX:-gis_b_census_analysis}_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:?DB_NAME is required}
+      POSTGRES_USER: ${DB_USER:?DB_USER is required}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${DB_PORT:-55432}:5432"
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   pgbouncer:
     image: edoburu/pgbouncer
-    container_name: ${PROJECT_NAME}_pgbouncer
+    container_name: ${CONTAINER_PREFIX:-gis_b_census_analysis}_pgbouncer
     networks:
+      - database
       - local
+    depends_on:
+      census-postgres:
+        condition: service_healthy
     restart: unless-stopped
     expose:
       - "6432"
     env_file:
       - .env
     environment:
-      - DB_HOST=${POSTGRES_HOST}
+      - DB_HOST=${POSTGRES_HOST:-census-postgres}
       - DB_PORT=${POSTGRES_PORT:-5432}
       - LISTEN_PORT=6432
       - AUTH_TYPE=plain
@@ -27,33 +64,77 @@ services:
       - LOG_CONNECTIONS=1
       - LOG_DISCONNECTIONS=1
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6432 -U ${DB_USER} || exit 1" ]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6432 -U \"$$DB_USER\" -d \"$$DB_NAME\""]
       interval: 15s
       timeout: 5s
       retries: 5
+
+  redis:
+    image: redis:8-alpine
+    container_name: ${CONTAINER_PREFIX:-gis_b_census_analysis}_redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   app:
+    <<: *backend
     build:
       context: .
       dockerfile: ./docker/Dockerfile
-    container_name: ${PROJECT_NAME}_app
+    container_name: ${CONTAINER_PREFIX:-gis_b_census_analysis}_app
     entrypoint: /scripts/entrypoint.sh
-    restart: unless-stopped
     volumes:
       - ./app/logs:/var/log/app
-    networks:
-      - local
     ports:
-      - "127.0.0.1:8051:8000"
-    env_file:
-      - .env
-    environment:
-      - DB_HOST=${PROJECT_NAME}_pgbouncer
-      - DB_PORT=6432
+      - "${APP_BIND_IP:-127.0.0.1}:${APP_PORT:-8051}:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
     depends_on:
-      - pgbouncer
+      pgbouncer:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
+  worker:
+    <<: *backend
+    container_name: ${CONTAINER_PREFIX:-gis_b_census_analysis}_worker
+    pull_policy: never
+    entrypoint: ["celery", "-A", "celery_runner:celery_app", "worker"]
+    command: ["--loglevel=INFO", "--concurrency=${CELERY_WORKER_CONCURRENCY:-2}"]
+    depends_on:
+      app:
+        condition: service_healthy
+
+  beat:
+    <<: *backend
+    container_name: ${CONTAINER_PREFIX:-gis_b_census_analysis}_beat
+    pull_policy: never
+    entrypoint: ["celery", "-A", "celery_runner:celery_app", "beat"]
+    command: ["--loglevel=INFO", "--schedule=/var/lib/celery/celerybeat-schedule"]
+    volumes:
+      - beat_data:/var/lib/celery
+    depends_on:
+      app:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  redis_data:
+  beat_data:
 
 networks:
+  database:
   local:
     name: logistics_shared_net
     external: true

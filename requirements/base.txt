@@ -1,12 +1,14 @@
 fastapi[standard]
 sqlalchemy[asyncio]
 asyncpg
+psycopg[binary]
 pydantic
 pydantic-settings
 fastapi-pagination
 fastapi-filter[sqlalchemy]
 pyjwt
 redis
+celery[redis]
 hiredis
 argon2-cffi
 aiosmtplib
