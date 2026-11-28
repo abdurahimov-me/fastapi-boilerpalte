@@ -1,21 +1,5 @@
 services:
 
-  db:
-    image: postgres:15
-    container_name: ${PROJECT_NAME}_db
-    restart: unless-stopped
-    networks:
-      - local
-    env_file:
-      - .env
-    environment:
-      - POSTGRES_DB=${DB_NAME}
-      - POSTGRES_USER=${DB_USER}
-      - POSTGRES_PASSWORD=${DB_PASSWORD}
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./dump.sql:/docker-entrypoint-initdb.d/dump.sql
-
   pgbouncer:
     image: edoburu/pgbouncer
     container_name: ${PROJECT_NAME}_pgbouncer
@@ -27,25 +11,26 @@ services:
     env_file:
       - .env
     environment:
-      - POSTGRESQL_HOST=${PROJECT_NAME}_db
-      - POSTGRESQL_PORT_NUMBER=5432
-      - POSTGRESQL_USERNAME=${DB_USER}
-      - POSTGRESQL_PASSWORD=${DB_PASSWORD}
-      - PGBOUNCER_PORT=6432
-      - PGBOUNCER_ADMIN_USERS=${DB_USER}
-      - PGBOUNCER_STATS_USERS=${DB_USER}
-    volumes:
-      - ./pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
-      - ./pgbouncer/userlist.txt:/etc/pgbouncer/userlist.txt:ro
+      - DB_HOST=${POSTGRES_HOST}
+      - DB_PORT=${POSTGRES_PORT:-5432}
+      - LISTEN_PORT=6432
+      - AUTH_TYPE=plain
+      - POOL_MODE=transaction
+      - MAX_CLIENT_CONN=5000
+      - DEFAULT_POOL_SIZE=50
+      - MIN_POOL_SIZE=10
+      - RESERVE_POOL_SIZE=10
+      - SERVER_RESET_QUERY=DISCARD ALL
+      - SERVER_IDLE_TIMEOUT=60
+      - QUERY_WAIT_TIMEOUT=10
+      - SERVER_LIFETIME=1800
+      - LOG_CONNECTIONS=1
+      - LOG_DISCONNECTIONS=1
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6432 -U ${DB_USER} || exit 1" ]
       interval: 15s
       timeout: 5s
       retries: 5
-    depends_on:
-      db:
-        condition: service_started
-
   app:
     build:
       context: .
@@ -66,29 +51,6 @@ services:
       - DB_PORT=6432
     depends_on:
       - pgbouncer
-
-
-  admin:
-    build:
-      context: ./admin
-      dockerfile: Dockerfile
-    container_name: ${PROJECT_NAME}_admin
-    entrypoint: ./admin/entrypoint.sh
-    restart: unless-stopped
-    networks:
-      - local
-    ports:
-      - "127.0.0.1:8052:8001"
-    volumes:
-      - .:/app
-    env_file:
-      - .env
-    environment:
-      - DB_HOST=${PROJECT_NAME}_pgbouncer
-      - DB_PORT=6432
-
-volumes:
-  postgres_data: { }
 
 
 networks:
